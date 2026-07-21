@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NSC Delphi Web IDE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">Δ</span>
+      <div>
+        <div class="title">NSC Delphi Web IDE</div>
+        <div class="subtitle">Pascal / Delphi &middot; Free Pascal backend</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button id="btn-new-project" class="btn">New Project</button>
+      <button id="btn-new-unit" class="btn">New Unit</button>
+      <button id="btn-new-dfm" class="btn">New Form</button>
+      <span class="sep"></span>
+      <div class="view-toggle" id="view-toggle" hidden>
+        <button class="vt active" data-view="code">Code</button>
+        <button class="vt" data-view="design">Design</button>
+      </div>
+      <span class="sep"></span>
+      <button id="btn-save" class="btn" title="Ctrl+S">Save</button>
+      <button id="btn-compile" class="btn btn-primary" title="F9">Compile</button>
+      <button id="btn-run" class="btn btn-run" title="Run on this system (native)">Run</button>
+      <button id="btn-run-browser" class="btn" title="Run the form app in the browser via Wine + Docker">Run&nbsp;in&nbsp;Browser</button>
+      <button id="btn-sandbox" class="btn" title="Compile &amp; run a console program inside the sandboxed Docker container">Sandbox&nbsp;Run</button>
+      <button id="btn-database" class="btn" title="Open the Access database explorer">Database</button>
+      <button id="btn-reveal" class="btn" title="Open the Win32\Debug output folder">Debug Folder</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="panel-head">
+        <span>Project Manager</span>
+        <button id="btn-refresh" class="mini" title="Refresh">&#8635;</button>
+      </div>
+      <div id="tree" class="tree"></div>
+      <div class="panel-head"><span>Object Inspector</span></div>
+      <div id="inspector" class="inspector">
+        <div class="hint">Select a component in the form designer to edit its properties.</div>
+      </div>
+    </aside>
+
+    <section class="editor-area">
+      <div id="tabs" class="tabs"></div>
+
+      <div id="editor-view" class="editor-wrap">
+        <div id="gutter" class="gutter"></div>
+        <div class="code-stack">
+          <pre id="highlight" class="highlight" aria-hidden="true"></pre>
+          <textarea id="code" class="code" spellcheck="false"
+            autocomplete="off" autocapitalize="off" wrap="off"
+            placeholder="Select or create a file to start coding..."></textarea>
+          <div id="ac" class="ac" hidden></div>
+        </div>
+      </div>
+
+      <div id="diff-view" class="diff-view" hidden>
+        <div class="diff-toolbar">
+          <span id="diff-title" class="diff-title">Proposed changes</span>
+          <span id="diff-stats" class="diff-stats"></span>
+          <div class="diff-actions">
+            <button id="diff-accept" class="btn btn-run">✓ Accept</button>
+            <button id="diff-decline" class="btn">✕ Decline</button>
+          </div>
+        </div>
+        <div id="diff-body" class="diff-body"></div>
+      </div>
+
+      <div id="designer-view" class="designer" hidden>
+        <div class="designer-toolbar">
+          <span id="designer-hint">Drag components from the palette, or drag them on the canvas. Click to select.</span>
+          <button id="btn-delete-comp" class="mini-btn" title="Delete selected (Del)">Delete</button>
+        </div>
+        <div id="canvas-scroll" class="canvas-scroll">
+          <div id="canvas" class="canvas"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rightbar">
+      <div class="rtabs">
+        <button class="rtab active" data-r="palette">Components</button>
+        <button class="rtab" data-r="agent">AI Agent</button>
+      </div>
+
+      <div id="rpanel-palette" class="rpanel">
+        <div class="palette" id="palette"></div>
+        <div class="palette-note">Click a component then click the form, or drag it onto the canvas.</div>
+      </div>
+
+      <div id="rpanel-agent" class="rpanel" hidden>
+        <div id="agent-log" class="agent-log"></div>
+        <div class="agent-input-row">
+          <textarea id="agent-input" class="agent-input" rows="2"
+            placeholder="Ask about Pascal, paste an error, or ask for help..."></textarea>
+          <button id="agent-send" class="btn btn-primary">Send</button>
+        </div>
+        <div class="agent-foot"><span id="agent-provider">provider…</span> · <button id="agent-usefile" class="linkish">include project files</button></div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="console-area">
+    <div class="panel-head console-head">
+      <div class="tabset">
+        <button class="ctab active" data-c="messages">Messages</button>
+        <button class="ctab" data-c="output">Program Output</button>
+      </div>
+      <div class="run-input-row">
+        <textarea id="stdin" class="stdin" rows="2" placeholder="Program input (stdin) — one line per readln in your program"></textarea>
+      </div>
+    </div>
+    <pre id="console" class="console"></pre>
+  </section>
+
+  <div id="status" class="statusbar">
+    <span id="status-file">No file open</span>
+    <span id="status-pos">Ln 1, Col 1</span>
+    <span id="status-msg" class="status-msg">Ready</span>
+  </div>
+
+  <!-- New Project dialog -->
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-title" id="modal-title">New Project</div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn">Cancel</button>
+        <button id="modal-ok" class="btn btn-primary">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Run in Browser (Wine + noVNC) overlay -->
+  <div id="wine-screen" class="wine-screen" hidden>
+    <div class="wine-head">
+      <span class="wine-title">🍷 <span id="wine-project">Running in browser</span> — via Wine + Docker</span>
+      <div class="wine-actions">
+        <span id="wine-status" class="wine-status"></span>
+        <a id="wine-newtab" class="btn" target="_blank" rel="noopener">Open in new tab</a>
+        <button id="wine-stop" class="btn btn-primary">Stop &amp; Close</button>
+      </div>
+    </div>
+    <div class="wine-body">
+      <div id="wine-loading" class="wine-loading">Booting Wine and the virtual display… the form will appear shortly.</div>
+      <iframe id="wine-frame" class="wine-frame" title="Running application" hidden></iframe>
+    </div>
+  </div>
+
+  <!-- Database Explorer (Access / MDB) -->
+  <div id="db-screen" class="db-screen" hidden>
+    <div class="db-head">
+      <span class="db-title">🗄️ Access Database Explorer</span>
+      <div class="db-conn">
+        <input id="db-path" class="db-path" placeholder="Path to .mdb / .accdb (or pick below)" />
+        <button id="db-connect" class="btn btn-primary">Connect</button>
+        <select id="db-recent" class="db-recent"><option value="">— databases in projects —</option></select>
+        <button id="db-sample" class="btn" title="Create a sample .mdb with learner data">Create sample .mdb</button>
+        <button id="db-close" class="btn">Close</button>
+      </div>
+    </div>
+    <div class="db-body">
+      <div class="db-tables">
+        <div class="panel-head"><span>Tables</span></div>
+        <div id="db-table-list" class="db-table-list"><div class="hint">Connect to a database to list tables.</div></div>
+      </div>
+      <div class="db-main">
+        <div class="db-sql-row">
+          <textarea id="db-sql" class="db-sql" rows="2" placeholder="SELECT * FROM Learners"></textarea>
+          <button id="db-run" class="btn btn-run">Run SQL</button>
+        </div>
+        <div id="db-results" class="db-results"><div class="hint">Run a query or click a table to see its data.</div></div>
+        <div id="db-status" class="db-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/delphi-syntax.js"></script>
+  <script src="/diff.js"></script>
+  <script src="/dfm-render.js"></script>
+  <script src="/designer.js"></script>
+  <script src="/intellisense.js"></script>
+  <script src="/agent.js"></script>
+  <script src="/database.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

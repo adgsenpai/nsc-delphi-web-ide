@@ -1,0 +1,23 @@
+{
+  "name": "nsc-delphi-web-ide",
+  "version": "1.0.0",
+  "description": "A browser-based Delphi / Object Pascal IDE with a visual form designer, AI agent, Access database explorer, and Dockerized execution.",
+  "main": "server.js",
+  "license": "MIT",
+  "author": "Ashlin Darius Govindasamy (ADGSTUDIOS)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/adgsenpai/nsc-delphi-web-ide.git"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build:exe": "node scripts/build-exe.js"
+  },
+  "pkg": {
+    "targets": ["node22-win-x64"],
+    "outputPath": "dist"
+  },
+  "devDependencies": {
+    "@yao-pkg/pkg": "^6.21.0"
+  }
+}

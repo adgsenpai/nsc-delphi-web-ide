@@ -1,0 +1,45 @@
+# NSC Delphi Web IDE - container orchestration
+#
+# The `runner` service is the sandboxed Free Pascal execution environment from
+# the technical paper (sections 11-12). It is built as a reusable image that the
+# web IDE invokes per submission (see /api/sandbox in server.js). The container
+# runs with the network disabled and strict CPU / memory / process limits.
+#
+# Build the runner image:      docker compose build runner
+# One-off manual run:          docker run --rm --network none --memory 256m \
+#                                --cpus 1 --pids-limit 64 \
+#                                -v "$PWD/projects/Echo:/home/runner/work:ro" \
+#                                nsc-pascal-runner
+#
+# The web IDE itself (Node + the Windows FPC toolchain that builds .exe form
+# applications) runs on the host; only the sandboxed console execution is
+# containerised, because Linux FPC produces ELF binaries rather than Win32 .exe.
+
+services:
+  runner:
+    build:
+      context: ./docker/runner
+    image: nsc-pascal-runner
+    profiles: ["build"]
+    # Security hardening applied whenever the container is launched.
+    network_mode: none
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /home/runner/work:size=32m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Wine runner: runs a compiled Win32 form .exe under Wine and streams it to
+  # the browser via noVNC. Built as a reusable image the IDE launches per run
+  # (see /api/run/browser in server.js). Build it with:
+  #   docker compose build wine-runner
+  wine-runner:
+    build:
+      context: ./docker/wine-runner
+    image: nsc-wine-runner
+    profiles: ["build"]
