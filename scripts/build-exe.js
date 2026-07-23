@@ -14,12 +14,57 @@
  * in server.js.
  */
 'use strict';
-const { execFileSync } = require('child_process');
+const { execFileSync, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
+
+// --bundle-fpc (or BUNDLE_FPC=1): copy the installed Free Pascal Compiler
+// into dist/fpc so the distributable is fully self-contained - the server
+// detects <app>/fpc and uses it with relocatable paths (no install needed).
+const BUNDLE_FPC = process.argv.includes('--bundle-fpc') || process.env.BUNDLE_FPC === '1';
+
+function findFpcHome() {
+  // 1) explicit
+  if (process.env.FPC_HOME && fs.existsSync(process.env.FPC_HOME)) return process.env.FPC_HOME;
+  // 2) derive from fpc(.exe) on PATH: <home>/bin/<target>/fpc.exe
+  try {
+    const cmd = process.platform === 'win32' ? 'where fpc' : 'which fpc';
+    const exe = execSync(cmd, { encoding: 'utf8' }).split(/\r?\n/)[0].trim();
+    if (exe) {
+      const home = path.resolve(path.dirname(exe), '..', '..');
+      if (fs.existsSync(path.join(home, 'units'))) return home;
+    }
+  } catch (e) { /* not on PATH */ }
+  // 3) default Windows install locations (winget/choco/installer)
+  for (const base of ['C:\\FPC', 'C:\\fpc']) {
+    if (!fs.existsSync(base)) continue;
+    const versions = fs.readdirSync(base).filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort().reverse();
+    if (versions.length) return path.join(base, versions[0]);
+  }
+  return null;
+}
+
+function bundleFpc() {
+  const home = findFpcHome();
+  if (!home) {
+    console.error('\n--bundle-fpc: could not locate an installed Free Pascal Compiler.');
+    console.error('Install it (winget install FreePascal.FreePascalCompiler) or set FPC_HOME.\n');
+    process.exit(1);
+  }
+  console.log('Bundling Free Pascal from ' + home + ' -> dist/fpc ...');
+  const out = path.join(DIST, 'fpc');
+  // bin/<target> holds the compiler + binutils; units/<target> holds the RTL
+  // and packages. msg/ holds compiler message files. That is all fpc needs
+  // when invoked with -n and explicit -Fu/-FD (see server.js fpcBundleArgs).
+  for (const part of ['bin', 'units', 'msg']) {
+    const src = path.join(home, part);
+    if (fs.existsSync(src)) copyDir(src, path.join(out, part));
+  }
+  console.log('Bundled compiler: dist/fpc');
+}
 
 function copyDir(src, dest, opts) {
   opts = opts || {};
@@ -60,18 +105,24 @@ for (const f of ['docker-compose.yml', 'README.md', 'LICENSE']) {
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(DIST, f));
 }
 
+if (BUNDLE_FPC) bundleFpc();
+
 fs.writeFileSync(
   path.join(DIST, 'README.md'),
   `# NSC Delphi Web IDE - portable build\n\n` +
   `Double-click **NSCDelphiIDE.exe** - it starts the local server and opens your\n` +
   `browser at http://localhost:4600 automatically.\n\n` +
   `## Requirements\n\n` +
-  `- **Free Pascal Compiler** (\`winget install FreePascal.FreePascalCompiler\`), or set\n` +
-  `  the \`FPC_PATH\` environment variable to point at your \`fpc.exe\`.\n` +
+  (BUNDLE_FPC
+    ? `- Nothing to install: **Node.js is embedded in the exe and the Free Pascal\n` +
+      `  Compiler is bundled in the \`fpc/\` folder** - compile and run works out of the box.\n`
+    : `- **Free Pascal Compiler** (\`winget install FreePascal.FreePascalCompiler\`), or set\n` +
+      `  the \`FPC_PATH\` environment variable to point at your \`fpc.exe\`.\n`) +
   `- *(optional)* Docker Desktop, for Sandbox Run / Run in Browser / the database explorer's\n` +
   `  sample-data helper.\n` +
-  `- *(optional)* Ollama running locally for the AI Agent (\`ollama pull qwen2.5\`), or set\n` +
-  `  \`ANTHROPIC_API_KEY\`.\n\n` +
+  `- *(optional)* AI Agent: open the ⚙ settings in the AI Agent panel and pick a provider -\n` +
+  `  local Ollama (\`ollama pull qwen2.5\`, free, offline), an Anthropic API key, or any\n` +
+  `  OpenAI-compatible endpoint. Settings persist in \`config.json\` next to the exe.\n\n` +
   `## Keep this whole folder together\n\n` +
   `The exe reads \`public/\`, \`vcl-shim/\`, \`scripts/\` and \`projects/\` from beside itself -\n` +
   `move or copy the **entire folder**, not just the .exe.\n\n` +

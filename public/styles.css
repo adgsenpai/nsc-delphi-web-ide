@@ -372,3 +372,26 @@ textarea.insp-input { resize: vertical; }
 .dfm-grid-tbl { border-collapse: collapse; width: 100%; font: 11px 'Segoe UI'; }
 .dfm-grid-tbl th, .dfm-grid-tbl td { border: 1px solid #c4c4d0; padding: 2px 6px; color: #222; text-align: left; }
 .dfm-grid-tbl th { background: #e4e4ec; font-weight: 600; }
+
+/* ---- AI agent settings dialog ---- */
+.agent-cfg-card { width: 520px; }
+.agent-cfg-card .modal-body { max-height: 70vh; overflow: auto; }
+.cfg-group { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.cfg-group legend { font-size: 12px; color: var(--blue); padding: 0 6px; font-weight: 600; }
+.cfg-group.dim { opacity: .45; }
+.cfg-group .hint { padding: 4px 0 0; }
+.cfg-status { font-size: 12.5px; min-height: 18px; color: var(--muted); }
+.cfg-status.ok { color: var(--green); }
+.cfg-status.err { color: #ff8a9c; }
+.modal-actions .spacer { flex: 1; }
+
+/* ---- small screens / mobile (Android app + phone browsers) ---- */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .toolbar { flex-wrap: wrap; }
+  .layout { grid-template-columns: 1fr !important; grid-template-rows: auto 1fr auto; }
+  .sidebar, .rightbar { max-height: 32vh; overflow: auto; }
+  .db-body { grid-template-columns: 1fr; }
+  .db-tables { max-height: 26vh; border-right: none; border-bottom: 1px solid var(--border); }
+  .btn { padding: 8px 10px; }
+}

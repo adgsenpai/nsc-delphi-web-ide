@@ -11,6 +11,15 @@
 
 # Packaging output
 dist/
+dist-mac/
+
+# Local AI agent settings (may contain API keys - never commit)
+config.json
+
+# Mobile (Capacitor) build output
+mobile/node_modules/
+mobile/android/
+mobile/package-lock.json
 
 # Node
 node_modules/

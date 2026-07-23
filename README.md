@@ -5,7 +5,7 @@
 **A full Delphi/Object Pascal IDE that runs entirely in your browser.**
 Visual form designer &nbsp;&middot;&nbsp; IntelliSense &nbsp;&middot;&nbsp; AI pair-programmer &nbsp;&middot;&nbsp; Access/MDB database explorer &nbsp;&middot;&nbsp; Dockerized sandbox &nbsp;&middot;&nbsp; run compiled `.exe` apps in-browser via Wine
 
-[Landing page](https://adgsenpai.github.io/nsc-delphi-web-ide/) &nbsp;&bull;&nbsp; [Features](#features) &nbsp;&bull;&nbsp; [Quick Start](#quick-start) &nbsp;&bull;&nbsp; [Standalone .exe](#run-as-a-standalone-exe) &nbsp;&bull;&nbsp; [Architecture](#architecture)
+[Landing page](https://adgsenpai.github.io/nsc-delphi-web-ide/) &nbsp;&bull;&nbsp; [Features](#features) &nbsp;&bull;&nbsp; [Quick Start](#quick-start) &nbsp;&bull;&nbsp; [Downloads: .exe / .dmg / .apk](#downloads--standalone-builds) &nbsp;&bull;&nbsp; [Architecture](#architecture)
 
 </div>
 
@@ -40,10 +40,16 @@ practice platform, containerized for safety and consistency.
 
 ## Quick Start
 
-**Requirements:** Windows, [Node.js](https://nodejs.org), and the Free Pascal Compiler.
+**Requirements:** [Node.js](https://nodejs.org) and the Free Pascal Compiler.
+Windows is the primary platform (native GUI runs, Access explorer); the server
+also runs on macOS/Linux/Termux, where console programs compile natively and
+form apps use the Docker Wine runner. Prefer zero setup? Grab a
+[standalone build](#downloads--standalone-builds) instead.
 
 ```powershell
-winget install FreePascal.FreePascalCompiler
+winget install FreePascal.FreePascalCompiler   # Windows
+# brew install fpc                             # macOS
+# sudo apt install fpc                         # Linux
 ```
 
 Then:
@@ -60,16 +66,31 @@ Optional, for the extra features:
 
 | Feature | Needs |
 |---|---|
-| AI Agent | [Ollama](https://ollama.com) running locally (`ollama pull qwen2.5`), or set `ANTHROPIC_API_KEY` |
+| AI Agent | Nothing up front — open **AI Agent → ⚙ settings** in the IDE and pick a provider: local [Ollama](https://ollama.com) (`ollama pull qwen2.5`, free/offline), an **Anthropic API key**, or any **OpenAI-compatible endpoint** (OpenAI, OpenRouter, Groq, LM Studio, …) |
 | Sandbox Run / Run in Browser | [Docker Desktop](https://www.docker.com/products/docker-desktop/) |
 | Database Explorer | Microsoft Access / the Access Database Engine (ACE OLEDB) |
 
-## Run as a standalone `.exe`
+## Downloads — standalone builds
 
-No Node.js install needed — grab the packaged build from [Releases](../../releases)
-and double-click **`NSCDelphiIDE.exe`**. It starts the server and opens your browser
-automatically. See [`dist/README.md`](dist/README.md) for the portable-folder layout
-and how to rebuild it yourself (`npm run build:exe`).
+Every release ships ready-to-run binaries built by CI ([Releases](../../releases)):
+
+| Platform | File | What's inside |
+|---|---|---|
+| 🪟 **Windows** | `NSCDelphiIDE-windows-x64.zip` | **Fully self-contained**: `NSCDelphiIDE.exe` with Node.js embedded (zero npm dependencies to install) **and the Free Pascal Compiler bundled** in `fpc/` — unzip, double-click, code. No installs at all. |
+| 🍎 **macOS** | `NSCDelphiIDE-macos-arm64.dmg` / `-x64.dmg` | Drag **NSC Delphi Web IDE.app** to Applications. Console programs compile natively with FPC (`brew install fpc`); form apps run via the Docker Wine runner. Projects live in `~/Library/Application Support/NSC Delphi Web IDE`. |
+| 🤖 **Android** | `NSCDelphiIDE-android.apk` | Native app that connects to an IDE server — your PC on the same Wi-Fi, or **fully on-device via [Termux](https://termux.dev)** (`scripts/termux-setup.sh` installs Node + FPC on the phone). See [`mobile/README.md`](mobile/README.md). |
+
+Rebuild them yourself:
+
+```bash
+npm run build:exe        # Windows portable folder (system FPC)
+npm run build:exe:full   # Windows portable folder with the FPC compiler bundled
+npm run build:dmg        # macOS .app + .dmg (run on macOS)
+# Android: see mobile/README.md (Capacitor + Gradle)
+```
+
+The first launch may show an unsigned-app warning (SmartScreen / Gatekeeper /
+unknown sources) — these are unsigned community builds.
 
 ## Screenshots
 
@@ -129,9 +150,17 @@ through the Database Explorer screen, not the compiled program.
 
 ### AI agent
 
-The **AI Agent** tab is a chat assistant for Pascal help. It calls `/api/agent`,
-using a local **Ollama** model by default (no API key needed) or the Claude API when
-`ANTHROPIC_API_KEY` is set. Toggle *include project files* to give it the open file
+The **AI Agent** tab is a chat assistant for Pascal help. It calls `/api/agent`
+and supports three providers, switchable at runtime from the **⚙ settings**
+dialog in the panel (no restart needed):
+
+- **Ollama** — local, free, offline (`ollama pull qwen2.5`); URL and model configurable.
+- **Anthropic (Claude)** — paste an API key and model in settings.
+- **OpenAI-compatible** — any base URL + key: OpenAI, OpenRouter, Groq, LM Studio, or Ollama's own `/v1` endpoint.
+
+Settings persist server-side in `config.json` (gitignored; keys are never sent
+back to the browser), and a **Test connection** button validates the provider
+before you save. Toggle *include project files* to give the agent the open file
 (and its `.pas`/`.dfm` sibling) as context.
 
 The agent can **create and edit files inline**: when it emits a code block tagged
@@ -146,7 +175,9 @@ EditA − EditB" produces **two** coordinated file blocks — one updating the `
 (the new `TButton`), one updating the `.pas` (the field + event handler) — reviewed
 and accepted individually, and the result compiles immediately.
 
-Environment overrides: `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`.
+Environment defaults (overridden by the settings dialog): `AI_PROVIDER`,
+`OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`,
+`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`.
 
 ### Access database explorer
 
@@ -221,6 +252,8 @@ projects/
 | POST | `/api/reveal` | open the debug folder in Explorer |
 | POST | `/api/agent` | AI chat / file-edit proposals |
 | GET | `/api/agent/info` | active AI provider + model |
+| GET/POST | `/api/agent/config` | read/update agent settings (provider, keys, models; keys are write-only) |
+| POST | `/api/agent/test` | connectivity test for the configured provider |
 | GET/POST | `/api/db/*` | Access database explorer (list/tables/query/create-sample) |
 
 ## Sample projects

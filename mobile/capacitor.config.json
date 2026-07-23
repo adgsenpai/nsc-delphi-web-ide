@@ -1,0 +1,12 @@
+{
+  "appId": "com.adgstudios.nscdelphiide",
+  "appName": "NSC Delphi IDE",
+  "webDir": "www",
+  "server": {
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -27,11 +27,100 @@
       opts.useFileBtn.textContent = A.includeFile ? 'project files included ✓' : 'include project files';
     });
 
+    refreshProviderLabel();
+    initSettings();
+    greeting();
+  }
+
+  function refreshProviderLabel() {
     fetch('/api/agent/info').then(function (r) { return r.json(); })
       .then(function (j) { A.provider.textContent = j.provider + ' · ' + j.model; })
       .catch(function () { A.provider.textContent = 'agent offline'; });
+  }
 
-    greeting();
+  /* ---- settings dialog (provider / API keys / Ollama) ---- */
+
+  function initSettings() {
+    var dlg = document.getElementById('agent-cfg');
+    var btn = document.getElementById('agent-settings-btn');
+    if (!dlg || !btn) return;
+
+    var el = function (id) { return document.getElementById(id); };
+    var provider = el('cfg-provider');
+    var status = el('cfg-status');
+    var keysSet = { anthropic: false, openai: false };
+
+    function setStatus(text, cls) {
+      status.textContent = text || '';
+      status.className = 'cfg-status' + (cls ? ' ' + cls : '');
+    }
+
+    function dimGroups() {
+      var p = provider.value;
+      el('cfg-group-ollama').classList.toggle('dim', p === 'anthropic' || p === 'openai');
+      el('cfg-group-anthropic').classList.toggle('dim', p === 'ollama' || p === 'openai');
+      el('cfg-group-openai').classList.toggle('dim', p === 'ollama' || p === 'anthropic');
+    }
+    provider.addEventListener('change', dimGroups);
+
+    function open() {
+      setStatus('');
+      fetch('/api/agent/config').then(function (r) { return r.json(); }).then(function (c) {
+        provider.value = c.provider || 'auto';
+        el('cfg-ollama-url').value = c.ollamaUrl || '';
+        el('cfg-ollama-model').value = c.ollamaModel || '';
+        el('cfg-anthropic-model').value = c.anthropicModel || '';
+        el('cfg-openai-url').value = c.openaiUrl || '';
+        el('cfg-openai-model').value = c.openaiModel || '';
+        keysSet.anthropic = !!c.anthropicKeySet;
+        keysSet.openai = !!c.openaiKeySet;
+        el('cfg-anthropic-key').value = '';
+        el('cfg-anthropic-key').placeholder = keysSet.anthropic ? '••••••••  (saved — leave blank to keep)' : 'sk-ant-…';
+        el('cfg-openai-key').value = '';
+        el('cfg-openai-key').placeholder = keysSet.openai ? '••••••••  (saved — leave blank to keep)' : 'sk-…';
+        dimGroups();
+        dlg.hidden = false;
+      }).catch(function (e) { setStatus('Could not load settings: ' + e.message, 'err'); dlg.hidden = false; });
+    }
+
+    function payload() {
+      var body = {
+        provider: provider.value,
+        ollamaUrl: el('cfg-ollama-url').value.trim(),
+        ollamaModel: el('cfg-ollama-model').value.trim(),
+        anthropicModel: el('cfg-anthropic-model').value.trim(),
+        openaiUrl: el('cfg-openai-url').value.trim(),
+        openaiModel: el('cfg-openai-model').value.trim(),
+      };
+      // A blank key field means "keep the saved key" - only send when typed.
+      var ak = el('cfg-anthropic-key').value.trim();
+      var ok = el('cfg-openai-key').value.trim();
+      if (ak) body.anthropicKey = ak;
+      if (ok) body.openaiKey = ok;
+      return body;
+    }
+
+    function save(thenTest) {
+      setStatus(thenTest ? 'Saving & testing…' : 'Saving…');
+      fetch('/api/agent/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload()),
+      }).then(function (r) { return r.json(); }).then(function (c) {
+        refreshProviderLabel();
+        if (!thenTest) { dlg.hidden = true; return; }
+        return fetch('/api/agent/test', { method: 'POST' })
+          .then(function (r) { return r.json(); })
+          .then(function (t) {
+            setStatus((t.ok ? '✓ ' : '✕ ') + t.provider + ' · ' + t.model + ' — ' + (t.detail || (t.ok ? 'connected' : 'failed')), t.ok ? 'ok' : 'err');
+          });
+      }).catch(function (e) { setStatus('✕ ' + e.message, 'err'); });
+    }
+
+    btn.addEventListener('click', open);
+    el('cfg-cancel').addEventListener('click', function () { dlg.hidden = true; });
+    el('cfg-save').addEventListener('click', function () { save(false); });
+    el('cfg-test').addEventListener('click', function () { save(true); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.hidden = true; });
   }
 
   function greeting() {

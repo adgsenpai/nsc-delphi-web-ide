@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>NSC Delphi IDE</title>
+  <style>
+    :root {
+      --bg: #16161f; --bg2: #212135; --border: #34345a; --text: #e8e8f2;
+      --muted: #9a9ec2; --accent: #cd0000; --green: #40c057; --blue: #74c0fc;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font: 15px/1.55 -apple-system, Roboto, 'Segoe UI', sans-serif;
+      min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    }
+    .card { width: 100%; max-width: 420px; }
+    .logo {
+      width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 14px;
+      background: linear-gradient(135deg, var(--accent), #7a0000);
+      color: #fff; font-weight: 800; font-size: 38px;
+      display: grid; place-items: center; box-shadow: 0 4px 18px rgba(205,0,0,.4);
+    }
+    h1 { font-size: 20px; text-align: center; }
+    .sub { color: var(--muted); font-size: 13px; text-align: center; margin: 4px 0 22px; }
+    label { font-size: 13px; color: var(--muted); display: block; margin: 14px 0 6px; }
+    input {
+      width: 100%; background: var(--bg2); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 13px 14px; font-size: 16px;
+    }
+    button {
+      width: 100%; margin-top: 16px; padding: 14px; border-radius: 10px; border: none;
+      background: var(--accent); color: #fff; font-size: 16px; font-weight: 700;
+    }
+    button:active { background: #a00000; }
+    .status { min-height: 22px; font-size: 13px; color: var(--muted); text-align: center; margin-top: 12px; }
+    .status.err { color: #ff8a9c; }
+    .status.ok { color: var(--green); }
+    .recent { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .chip {
+      background: var(--bg2); border: 1px solid var(--border); color: var(--blue);
+      border-radius: 999px; padding: 6px 12px; font-size: 13px; width: auto; margin: 0;
+    }
+    details { margin-top: 26px; background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+    details p, details li { font-size: 13px; color: var(--muted); margin-top: 8px; }
+    details ol { padding-left: 18px; }
+    code { background: #0d0d14; border-radius: 6px; padding: 2px 6px; font-size: 12px; color: var(--blue); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">Δ</div>
+    <h1>NSC Delphi Web IDE</h1>
+    <div class="sub">Delphi / Object Pascal IDE &middot; form designer &middot; AI tutor</div>
+
+    <label for="url">IDE server address</label>
+    <input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off"
+           placeholder="http://192.168.0.10:4600" />
+    <div class="recent" id="recent"></div>
+    <button id="connect">Connect</button>
+    <div class="status" id="status"></div>
+
+    <details>
+      <summary>Where do I get a server?</summary>
+      <p><b>Option 1 — your PC (recommended):</b></p>
+      <ol>
+        <li>Run the NSC Delphi Web IDE on a PC (double-click <code>NSCDelphiIDE.exe</code> or <code>node server.js</code>).</li>
+        <li>Make sure the phone and PC are on the same Wi-Fi.</li>
+        <li>Enter the PC's address, e.g. <code>http://192.168.0.10:4600</code> (find the IP with <code>ipconfig</code>).</li>
+      </ol>
+      <p><b>Option 2 — fully on this phone (Termux):</b></p>
+      <ol>
+        <li>Install <a href="https://termux.dev" style="color:var(--blue)">Termux</a>, then run the one-line setup from <code>scripts/termux-setup.sh</code> in the repo.</li>
+        <li>Start it with <code>node server.js</code> and connect to <code>http://127.0.0.1:4600</code>.</li>
+      </ol>
+    </details>
+  </div>
+
+  <script>
+    (function () {
+      var urlEl = document.getElementById('url');
+      var status = document.getElementById('status');
+      var recentBox = document.getElementById('recent');
+      var KEY = 'nsc-server-urls';
+
+      function recents() {
+        try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; }
+      }
+      function remember(u) {
+        var list = recents().filter(function (x) { return x !== u; });
+        list.unshift(u);
+        localStorage.setItem(KEY, JSON.stringify(list.slice(0, 5)));
+      }
+      function renderRecents() {
+        recentBox.innerHTML = '';
+        recents().forEach(function (u) {
+          var b = document.createElement('button');
+          b.className = 'chip'; b.type = 'button'; b.textContent = u.replace(/^https?:\/\//, '');
+          b.addEventListener('click', function () { urlEl.value = u; connect(); });
+          recentBox.appendChild(b);
+        });
+      }
+
+      function normalize(u) {
+        u = (u || '').trim();
+        if (!u) return '';
+        if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+        if (!/:\d+/.test(u.replace(/^https?:\/\//, ''))) u = u.replace(/\/?$/, '') + ':4600';
+        return u.replace(/\/+$/, '');
+      }
+
+      function connect() {
+        var u = normalize(urlEl.value);
+        if (!u) { status.textContent = 'Enter the server address first.'; status.className = 'status err'; return; }
+        status.textContent = 'Connecting to ' + u + ' …';
+        status.className = 'status';
+        // Probe the IDE API before navigating so a typo gives a friendly error.
+        var ctl = new AbortController();
+        var t = setTimeout(function () { ctl.abort(); }, 6000);
+        fetch(u + '/api/tree', { signal: ctl.signal }).then(function (r) {
+          clearTimeout(t);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          remember(u);
+          status.textContent = '✓ Connected — opening IDE…';
+          status.className = 'status ok';
+          window.location.href = u;
+        }).catch(function (e) {
+          clearTimeout(t);
+          status.textContent = '✕ Could not reach the IDE at ' + u +
+            '. Check the address, that the server is running, and that both devices are on the same network.';
+          status.className = 'status err';
+        });
+      }
+
+      document.getElementById('connect').addEventListener('click', connect);
+      urlEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') connect(); });
+
+      var last = recents()[0];
+      if (last) urlEl.value = last;
+      renderRecents();
+    })();
+  </script>
+</body>
+</html>

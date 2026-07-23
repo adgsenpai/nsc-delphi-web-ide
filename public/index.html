@@ -103,7 +103,7 @@
             placeholder="Ask about Pascal, paste an error, or ask for help..."></textarea>
           <button id="agent-send" class="btn btn-primary">Send</button>
         </div>
-        <div class="agent-foot"><span id="agent-provider">provider…</span> · <button id="agent-usefile" class="linkish">include project files</button></div>
+        <div class="agent-foot"><span id="agent-provider">provider…</span> · <button id="agent-usefile" class="linkish">include project files</button> · <button id="agent-settings-btn" class="linkish" title="Configure the AI provider (Ollama / API keys)">⚙ settings</button></div>
       </div>
     </aside>
   </main>
@@ -135,6 +135,58 @@
       <div class="modal-actions">
         <button id="modal-cancel" class="btn">Cancel</button>
         <button id="modal-ok" class="btn btn-primary">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI agent settings -->
+  <div id="agent-cfg" class="modal" hidden>
+    <div class="modal-card agent-cfg-card">
+      <div class="modal-title">AI Agent Settings</div>
+      <div class="modal-body">
+        <label class="field-label">Provider</label>
+        <select id="cfg-provider" class="field-input">
+          <option value="auto">Auto — use an API key if set, else local Ollama</option>
+          <option value="ollama">Ollama (local, free, no key needed)</option>
+          <option value="anthropic">Anthropic (Claude) — API key</option>
+          <option value="openai">OpenAI-compatible — API key (OpenAI, OpenRouter, Groq, LM Studio…)</option>
+        </select>
+
+        <fieldset class="cfg-group" id="cfg-group-ollama">
+          <legend>Ollama</legend>
+          <label class="field-label">Server URL</label>
+          <input id="cfg-ollama-url" class="field-input" placeholder="http://127.0.0.1:11434" />
+          <label class="field-label">Model</label>
+          <input id="cfg-ollama-model" class="field-input" placeholder="qwen2.5" />
+          <div class="hint">Install from <b>ollama.com</b>, then run <code>ollama pull qwen2.5</code>. Runs fully offline.</div>
+        </fieldset>
+
+        <fieldset class="cfg-group" id="cfg-group-anthropic">
+          <legend>Anthropic (Claude)</legend>
+          <label class="field-label">API key</label>
+          <input id="cfg-anthropic-key" class="field-input" type="password" autocomplete="off" placeholder="sk-ant-…" />
+          <label class="field-label">Model</label>
+          <input id="cfg-anthropic-model" class="field-input" placeholder="claude-sonnet-5" />
+        </fieldset>
+
+        <fieldset class="cfg-group" id="cfg-group-openai">
+          <legend>OpenAI-compatible</legend>
+          <label class="field-label">Base URL</label>
+          <input id="cfg-openai-url" class="field-input" placeholder="https://api.openai.com/v1" />
+          <label class="field-label">API key</label>
+          <input id="cfg-openai-key" class="field-input" type="password" autocomplete="off" placeholder="sk-…" />
+          <label class="field-label">Model</label>
+          <input id="cfg-openai-model" class="field-input" placeholder="gpt-4o-mini" />
+          <div class="hint">Works with any OpenAI-compatible endpoint: OpenRouter, Groq, LM Studio, or Ollama's <code>/v1</code>.</div>
+        </fieldset>
+
+        <div id="cfg-status" class="cfg-status"></div>
+      </div>
+      <div class="modal-actions">
+        <button id="cfg-test" class="btn">Test connection</button>
+        <span class="spacer"></span>
+        <button id="cfg-cancel" class="btn">Cancel</button>
+        <button id="cfg-save" class="btn btn-primary">Save</button>
       </div>
     </div>
   </div>
