@@ -11,7 +11,10 @@
   },
   "scripts": {
     "start": "node server.js",
-    "build:exe": "node scripts/build-exe.js"
+    "build:exe": "node scripts/build-exe.js",
+    "build:exe:full": "node scripts/build-exe.js --bundle-fpc",
+    "build:mac": "node scripts/build-mac.js",
+    "build:dmg": "node scripts/build-mac.js"
   },
   "pkg": {
     "targets": ["node22-win-x64"],

@@ -17,17 +17,156 @@ const { execFile, spawn } = require('child_process');
 // powershell) and for writing new project files. In that mode, resources and
 // project data live in real folders next to the .exe instead.
 const ROOT = process.pkg ? path.dirname(process.execPath) : __dirname;
+// Writable data (projects, config.json) can live elsewhere - e.g. the macOS
+// .app launcher sets NSC_DATA_DIR to ~/Library/Application Support so the
+// app bundle itself stays read-only.
+const DATA_DIR = process.env.NSC_DATA_DIR || ROOT;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const PROJECTS_DIR = path.join(ROOT, 'projects');
+const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 const SHIM_DIR = path.join(ROOT, 'vcl-shim');
-const FPC = process.env.FPC_PATH || 'C:\\FPC\\3.2.2\\bin\\i386-win32\\fpc.exe';
 const PORT = process.env.PORT || 4600;
+const IS_WIN = process.platform === 'win32';
 
-// AI agent: local Ollama by default, Anthropic if an API key is present.
-const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5';
-const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY || '';
-const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5';
+/* ---------- compiler discovery ----------
+ * Priority: FPC_PATH env -> compiler bundled next to the app (dist builds
+ * ship a full FPC in <app>/fpc) -> well-known install paths -> PATH.
+ * A bundled compiler is used with -n + explicit unit/binutils paths so the
+ * whole folder stays relocatable (no fpc.cfg pointing at C:\FPC needed).
+ */
+function findBundledFpc() {
+  const fpcRoot = path.join(ROOT, 'fpc');
+  const binRoot = path.join(fpcRoot, 'bin');
+  if (!fs.existsSync(binRoot)) return null;
+  const exe = IS_WIN ? 'fpc.exe' : 'fpc';
+  // layout A: fpc/bin/<target>/fpc(.exe)   (Windows installer layout)
+  try {
+    for (const t of fs.readdirSync(binRoot)) {
+      const cand = path.join(binRoot, t, exe);
+      if (fs.existsSync(cand)) {
+        return { fpc: cand, root: fpcRoot, binDir: path.join(binRoot, t), target: t };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  // layout B: fpc/bin/fpc   (unix-style layout)
+  const flat = path.join(binRoot, exe);
+  if (fs.existsSync(flat)) return { fpc: flat, root: fpcRoot, binDir: binRoot, target: '' };
+  return null;
+}
+
+const BUNDLED_FPC = findBundledFpc();
+
+function findFpc() {
+  if (process.env.FPC_PATH) return process.env.FPC_PATH;
+  if (BUNDLED_FPC) return BUNDLED_FPC.fpc;
+  const candidates = IS_WIN
+    ? ['C:\\FPC\\3.2.2\\bin\\i386-win32\\fpc.exe',
+       'C:\\FPC\\3.2.2\\bin\\x86_64-win64\\fpc.exe',
+       'C:\\fpc\\3.2.2\\bin\\i386-win32\\fpc.exe']
+    : ['/usr/local/bin/fpc', '/opt/homebrew/bin/fpc', '/usr/bin/fpc',
+       // Termux (Android): pkg install fpc
+       '/data/data/com.termux/files/usr/bin/fpc'];
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  return IS_WIN ? 'fpc.exe' : 'fpc'; // fall back to PATH lookup
+}
+
+const FPC = findFpc();
+
+// Extra args that make a bundled (relocatable) FPC self-sufficient.
+function fpcBundleArgs() {
+  if (!BUNDLED_FPC || process.env.FPC_PATH) return [];
+  const unitDir = BUNDLED_FPC.target
+    ? path.join(BUNDLED_FPC.root, 'units', BUNDLED_FPC.target)
+    : path.join(BUNDLED_FPC.root, 'units');
+  return [
+    '-n',                                   // ignore any global fpc.cfg
+    '-Fu' + unitDir + path.sep + '*',       // bundled RTL/unit packages
+    '-FD' + BUNDLED_FPC.binDir,             // bundled assembler/linker
+  ];
+}
+
+// Open a URL / folder with whatever this platform uses.
+function openExternal(target) {
+  try {
+    if (IS_WIN) spawn('cmd', ['/c', 'start', '', target], { detached: true, stdio: 'ignore' }).unref();
+    else if (process.platform === 'darwin') spawn('open', [target], { detached: true, stdio: 'ignore' }).unref();
+    else spawn('xdg-open', [target], { detached: true, stdio: 'ignore' }).unref();
+  } catch (e) { /* best effort */ }
+}
+
+/* ---------- AI agent configuration ----------
+ * Defaults come from environment variables; anything the user changes in the
+ * in-IDE settings dialog is persisted to config.json next to the app and
+ * overrides the environment. Provider 'auto' prefers a configured API key
+ * and falls back to local Ollama.
+ */
+const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
+
+const agentCfg = {
+  provider: process.env.AI_PROVIDER || 'auto',   // auto | ollama | anthropic | openai
+  ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
+  ollamaModel: process.env.OLLAMA_MODEL || 'qwen2.5',
+  anthropicKey: process.env.ANTHROPIC_API_KEY || '',
+  anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
+  openaiUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+  openaiKey: process.env.OPENAI_API_KEY || '',
+  openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+};
+
+function loadAgentConfig() {
+  try {
+    if (!fs.existsSync(CONFIG_PATH)) return;
+    const saved = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    for (const k of Object.keys(agentCfg)) {
+      if (typeof saved[k] === 'string') agentCfg[k] = saved[k];
+    }
+  } catch (e) {
+    console.warn('Could not read config.json: ' + e.message);
+  }
+}
+
+function saveAgentConfig() {
+  try {
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(agentCfg, null, 2), { mode: 0o600 });
+    return true;
+  } catch (e) {
+    console.warn('Could not write config.json: ' + e.message);
+    return false;
+  }
+}
+
+loadAgentConfig();
+
+function activeProvider() {
+  if (agentCfg.provider === 'ollama' || agentCfg.provider === 'anthropic' || agentCfg.provider === 'openai') {
+    return agentCfg.provider;
+  }
+  if (agentCfg.anthropicKey) return 'anthropic';
+  if (agentCfg.openaiKey) return 'openai';
+  return 'ollama';
+}
+
+function activeModel(provider) {
+  if (provider === 'anthropic') return agentCfg.anthropicModel;
+  if (provider === 'openai') return agentCfg.openaiModel;
+  return agentCfg.ollamaModel;
+}
+
+// What the settings UI is allowed to see: everything except the raw keys.
+function publicAgentConfig() {
+  const p = activeProvider();
+  return {
+    provider: agentCfg.provider,
+    activeProvider: p,
+    activeModel: activeModel(p),
+    ollamaUrl: agentCfg.ollamaUrl,
+    ollamaModel: agentCfg.ollamaModel,
+    anthropicKeySet: !!agentCfg.anthropicKey,
+    anthropicModel: agentCfg.anthropicModel,
+    openaiUrl: agentCfg.openaiUrl,
+    openaiKeySet: !!agentCfg.openaiKey,
+    openaiModel: agentCfg.openaiModel,
+  };
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -108,7 +247,8 @@ function compileProject(projectName, cb) {
   const objDir = path.join(debugDir, 'obj');
   fs.mkdirSync(objDir, { recursive: true });
 
-  const exeName = main.replace(/\.(dpr|lpr)$/i, '.exe');
+  // FPC names the binary <program>.exe on Windows and <program> elsewhere.
+  const exeName = main.replace(/\.(dpr|lpr)$/i, IS_WIN ? '.exe' : '');
   const exePath = path.join(debugDir, exeName);
   try { if (fs.existsSync(exePath)) fs.unlinkSync(exePath); } catch (e) { /* exe may be running */ }
 
@@ -116,7 +256,7 @@ function compileProject(projectName, cb) {
   const isGui = /\b(Forms|StdCtrls|ExtCtrls|Controls|Dialogs)\b/i.test(mainSrc) ||
                 fs.readdirSync(projDir).some((f) => f.toLowerCase().endsWith('.dfm'));
 
-  const args = [
+  const args = fpcBundleArgs().concat([
     '-Mdelphi',        // Delphi-compatible syntax mode
     '-Sh',             // AnsiString by default (Delphi-like string type)
     '-O1',
@@ -126,8 +266,9 @@ function compileProject(projectName, cb) {
     '-Fu' + projDir,   // project's own units
     '-FU' + objDir,    // .o/.ppu build artifacts
     '-FE' + debugDir,  // exe output -> Win32\Debug
-  ];
-  if (isGui) args.push('-WG'); // Windows GUI app (no console window)
+  ]);
+  if (isGui && IS_WIN) args.push('-WG'); // Windows GUI app (no console window)
+  if (process.env.FPC_EXTRA_ARGS) args.push.apply(args, process.env.FPC_EXTRA_ARGS.split(' ').filter(Boolean));
   args.push(path.join(projDir, main));
 
   execFile(FPC, args, { cwd: projDir, timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -162,7 +303,7 @@ function runProject(projectName, stdinText, cb) {
   const main = findMainSource(projDir);
   if (!main) return cb({ ok: false, output: 'No .dpr found.' });
   const debugDir = path.join(projDir, 'Win32', 'Debug');
-  const exePath = path.join(debugDir, main.replace(/\.(dpr|lpr)$/i, '.exe'));
+  const exePath = path.join(debugDir, main.replace(/\.(dpr|lpr)$/i, IS_WIN ? '.exe' : ''));
   if (!fs.existsSync(exePath)) return cb({ ok: false, output: 'No executable found - compile first.' });
 
   const mainSrc = fs.readFileSync(path.join(projDir, main), 'utf8');
@@ -477,28 +618,80 @@ function askAgent(messages, contextFiles, projectFiles, currentPath, cb) {
     });
   }
 
-  if (ANTHROPIC_KEY) {
+  const provider = activeProvider();
+
+  if (provider === 'anthropic') {
+    if (!agentCfg.anthropicKey)
+      return cb(new Error('No Anthropic API key configured. Open the agent settings (⚙) and paste your key, or switch to Ollama.'));
     httpJson('https://api.anthropic.com/v1/messages',
-      { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
-      { model: ANTHROPIC_MODEL, max_tokens: 1024, system: sys, messages: messages },
+      { 'x-api-key': agentCfg.anthropicKey, 'anthropic-version': '2023-06-01' },
+      { model: agentCfg.anthropicModel, max_tokens: 1024, system: sys, messages: messages },
       (err, code, body) => {
         if (err) return cb(err);
         if (code >= 400) return cb(new Error((body.error && body.error.message) || 'Anthropic error ' + code));
         const text = (body.content || []).map((b) => b.text || '').join('');
-        cb(null, { reply: text, provider: 'anthropic:' + ANTHROPIC_MODEL });
+        cb(null, { reply: text, provider: 'anthropic:' + agentCfg.anthropicModel });
       });
     return;
   }
 
-  // Local Ollama fallback (no API key needed).
-  httpJson(OLLAMA_URL + '/api/chat', {},
-    { model: OLLAMA_MODEL, stream: false, messages: [{ role: 'system', content: sys }].concat(messages) },
+  if (provider === 'openai') {
+    if (!agentCfg.openaiKey && /api\.openai\.com/.test(agentCfg.openaiUrl))
+      return cb(new Error('No OpenAI API key configured. Open the agent settings (⚙) and paste your key, or switch to Ollama.'));
+    const base = agentCfg.openaiUrl.replace(/\/+$/, '');
+    const headers = agentCfg.openaiKey ? { Authorization: 'Bearer ' + agentCfg.openaiKey } : {};
+    httpJson(base + '/chat/completions', headers,
+      { model: agentCfg.openaiModel, messages: [{ role: 'system', content: sys }].concat(messages) },
+      (err, code, body) => {
+        if (err) return cb(err);
+        if (code >= 400) return cb(new Error((body.error && body.error.message) || 'OpenAI-compatible API error ' + code));
+        const text = (body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content) || '(no response)';
+        cb(null, { reply: text, provider: 'openai:' + agentCfg.openaiModel });
+      });
+    return;
+  }
+
+  // Local Ollama (no API key needed).
+  httpJson(agentCfg.ollamaUrl.replace(/\/+$/, '') + '/api/chat', {},
+    { model: agentCfg.ollamaModel, stream: false, messages: [{ role: 'system', content: sys }].concat(messages) },
     (err, code, body) => {
-      if (err) return cb(new Error('Could not reach local Ollama at ' + OLLAMA_URL + '. Is `ollama serve` running? (' + err.message + ')'));
+      if (err) return cb(new Error('Could not reach Ollama at ' + agentCfg.ollamaUrl + '. Is `ollama serve` running? (' + err.message + ')'));
       if (code >= 400) return cb(new Error((body.error) || 'Ollama error ' + code));
       const text = (body.message && body.message.content) || body.raw || '(no response)';
-      cb(null, { reply: text, provider: 'ollama:' + OLLAMA_MODEL });
+      cb(null, { reply: text, provider: 'ollama:' + agentCfg.ollamaModel });
     });
+}
+
+// Quick connectivity check used by the settings dialog's "Test" button.
+function testAgentProvider(cb) {
+  const provider = activeProvider();
+  const done = (ok, detail) => cb({ ok, provider, model: activeModel(provider), detail });
+
+  if (provider === 'ollama') {
+    const u = new URL(agentCfg.ollamaUrl.replace(/\/+$/, '') + '/api/tags');
+    const req = (u.protocol === 'https:' ? https : http).get(u, (resp) => {
+      let data = '';
+      resp.on('data', (c) => { data += c; });
+      resp.on('end', () => {
+        try {
+          const models = (JSON.parse(data).models || []).map((m) => m.name);
+          const found = models.some((m) => m === agentCfg.ollamaModel || m.split(':')[0] === agentCfg.ollamaModel);
+          done(true, found
+            ? 'Ollama reachable, model "' + agentCfg.ollamaModel + '" is available.'
+            : 'Ollama reachable, but model "' + agentCfg.ollamaModel + '" is not pulled yet (run: ollama pull ' + agentCfg.ollamaModel + '). Installed: ' + (models.join(', ') || 'none'));
+        } catch (e) { done(false, 'Unexpected response from Ollama.'); }
+      });
+    });
+    req.on('error', (e) => done(false, 'Could not reach Ollama at ' + agentCfg.ollamaUrl + ' (' + e.message + ')'));
+    req.setTimeout(6000, () => req.destroy(new Error('timeout')));
+    return;
+  }
+
+  // For API providers, send a minimal real request so the key is validated.
+  askAgent([{ role: 'user', content: 'Reply with the single word: ok' }], [], [], '', (err, r) => {
+    if (err) return done(false, err.message);
+    done(true, 'Connected. Model replied.');
+  });
 }
 
 /* ---------- request routing ---------- */
@@ -540,7 +733,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const p = safeProjectPath(body.path);
       if (!fs.existsSync(p)) return json(res, 404, { error: 'Folder does not exist yet - compile the project first.' });
-      spawn('explorer.exe', [p], { detached: true, stdio: 'ignore' }).unref();
+      openExternal(p);
       return json(res, 200, { ok: true });
     }
 
@@ -598,10 +791,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/agent/info' && req.method === 'GET') {
-      return json(res, 200, {
-        provider: ANTHROPIC_KEY ? 'anthropic' : 'ollama',
-        model: ANTHROPIC_KEY ? ANTHROPIC_MODEL : OLLAMA_MODEL,
-      });
+      const p = activeProvider();
+      return json(res, 200, { provider: p, model: activeModel(p) });
+    }
+
+    if (url.pathname === '/api/agent/config' && req.method === 'GET') {
+      return json(res, 200, publicAgentConfig());
+    }
+
+    if (url.pathname === '/api/agent/config' && req.method === 'POST') {
+      const body = await readBody(req);
+      for (const k of ['provider', 'ollamaUrl', 'ollamaModel', 'anthropicModel', 'openaiUrl', 'openaiModel']) {
+        if (typeof body[k] === 'string') agentCfg[k] = body[k].trim();
+      }
+      // Keys: undefined = keep current, '' = clear, anything else = replace.
+      for (const k of ['anthropicKey', 'openaiKey']) {
+        if (typeof body[k] === 'string') agentCfg[k] = body[k].trim();
+      }
+      if (['auto', 'ollama', 'anthropic', 'openai'].indexOf(agentCfg.provider) < 0) agentCfg.provider = 'auto';
+      const saved = saveAgentConfig();
+      return json(res, 200, Object.assign(publicAgentConfig(), { saved }));
+    }
+
+    if (url.pathname === '/api/agent/test' && req.method === 'POST') {
+      return testAgentProvider((r) => json(res, 200, r));
     }
 
     /* static frontend */
@@ -620,9 +833,10 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log('NSC Delphi Web IDE running at http://localhost:' + PORT);
-  console.log('FPC: ' + FPC);
-  // Standalone .exe: open the default browser automatically, like a real app launcher.
-  if (process.pkg) {
-    spawn('cmd', ['/c', 'start', '', 'http://localhost:' + PORT], { detached: true, stdio: 'ignore' }).unref();
+  console.log('FPC: ' + FPC + (BUNDLED_FPC ? ' (bundled)' : ''));
+  console.log('AI agent: ' + activeProvider() + ' · ' + activeModel(activeProvider()));
+  // Standalone builds: open the default browser automatically, like a real app launcher.
+  if (process.pkg || process.env.NSC_OPEN_BROWSER === '1') {
+    openExternal('http://localhost:' + PORT);
   }
 });

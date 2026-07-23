@@ -1,0 +1,129 @@
+# Builds the three distributables and attaches them to a GitHub Release:
+#   - NSCDelphiIDE-windows-x64.zip   self-contained: Node embedded + FPC bundled
+#   - NSCDelphiIDE-macos-{arm64,x64}.dmg
+#   - NSCDelphiIDE-android.apk       Capacitor WebView app
+#
+# Runs on every v* tag, or manually from the Actions tab.
+name: Release builds
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows .exe (bundled FPC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Free Pascal
+        shell: powershell
+        run: choco install freepascal -y --no-progress
+
+      - name: Locate FPC install
+        shell: powershell
+        run: |
+          $roots = @('C:\FPC','C:\fpc','C:\tools\freepascal','C:\Program Files\FPC','C:\Program Files (x86)\FPC','C:\ProgramData\chocolatey\lib\freepascal')
+          $exe = $null
+          foreach ($r in $roots) {
+            if (Test-Path $r) {
+              $exe = Get-ChildItem -Path $r -Recurse -Filter fpc.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($exe) { break }
+            }
+          }
+          if (-not $exe) {
+            $cmd = Get-Command fpc.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $exe = Get-Item $cmd.Source }
+          }
+          if (-not $exe) { throw 'fpc.exe not found after install' }
+          $home2 = $exe.Directory.Parent.Parent.FullName
+          Write-Host "FPC: $($exe.FullName)  HOME: $home2"
+          "FPC_HOME=$home2" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build portable exe with bundled compiler
+        run: npm run build:exe:full
+
+      - name: Zip distributable
+        shell: powershell
+        run: Compress-Archive -Path dist\* -DestinationPath NSCDelphiIDE-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: NSCDelphiIDE-windows-x64.zip
+
+  macos:
+    name: macOS .dmg
+    runs-on: macos-14
+    strategy:
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build .app + .dmg (${{ matrix.arch }})
+        run: node scripts/build-mac.js --arch ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist-mac/NSCDelphiIDE-macos-${{ matrix.arch }}.dmg
+
+  android:
+    name: Android .apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build APK
+        working-directory: mobile
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+          cd android
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../NSCDelphiIDE-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: NSCDelphiIDE-android.apk
+
+  release:
+    name: Attach to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/NSCDelphiIDE-windows-x64.zip
+            artifacts/NSCDelphiIDE-macos-arm64.dmg
+            artifacts/NSCDelphiIDE-macos-x64.dmg
+            artifacts/NSCDelphiIDE-android.apk
+          generate_release_notes: true
